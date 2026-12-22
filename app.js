@@ -5,9 +5,6 @@ const GAS_URL =
   'https://script.google.com/macros/s/AKfycbz14A1FjQRCWOT427jwoLhEG-UTRgPTFS8gguUWTppOJ4Jnjacd-QxQ4R4yD18Cx6i0/exec';
 
 const REQUEST_TIMEOUT_MS = 30000;
-const MAX_IMAGE_COUNT = 4;
-const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024;
-const MAX_TOTAL_IMAGE_SIZE_BYTES = 12 * 1024 * 1024;
 
 async function fetchJsonWithTimeout(url, options) {
   const controller = new AbortController();
@@ -108,167 +105,8 @@ async function initializeLiff() {
 let currentCollageBase64 = '';
 let isProcessingImages = false;
 let imageProcessingGeneration = 0;
-function drawImageCover(
-  ctx,
-  image,
-  x,
-  y,
-  width,
-  height
-) {
-
-  const imageRatio =
-    image.width / image.height;
-
-  const boxRatio =
-    width / height;
-
-  let sourceX;
-  let sourceY;
-  let sourceWidth;
-  let sourceHeight;
-
-  if (imageRatio > boxRatio) {
-
-    // รูปกว้างเกินช่อง
-    sourceHeight = image.height;
-    sourceWidth =
-      image.height * boxRatio;
-
-    sourceX =
-      (image.width - sourceWidth) / 2;
-
-    sourceY = 0;
-
-  } else {
-
-    // รูปสูงเกินช่อง
-    sourceWidth = image.width;
-    sourceHeight =
-      image.width / boxRatio;
-
-    sourceX = 0;
-
-    sourceY =
-      (image.height - sourceHeight) / 2;
-  }
-
-  ctx.drawImage(
-    image,
-
-    sourceX,
-    sourceY,
-    sourceWidth,
-    sourceHeight,
-
-    x,
-    y,
-    width,
-    height
-  );
-}
-async function createCollage(files) {
-
-  const canvas =
-    document.getElementById('collageCanvas');
-
-  const ctx =
-    canvas.getContext('2d');
-
-  const width = 800;
-  const height = 600;
-
-  canvas.width = width;
-  canvas.height = height;
-
-  ctx.clearRect(
-    0,
-    0,
-    width,
-    height
-  );
-
-  const images = [];
-
-  for (const file of files) {
-
-    const image = new Image();
-
-    const imageUrl =
-      URL.createObjectURL(file);
-
-    await new Promise(
-    function (resolve, reject) {
-
-        image.onload = function () {
-        URL.revokeObjectURL(imageUrl);
-        resolve();
-        };
-
-        image.onerror = function () {
-        URL.revokeObjectURL(imageUrl);
-        reject();
-        };
-
-        image.src = imageUrl;
-
-    }
-    );
-
-    images.push(image);
-  }
-
-  let positions;
-
-  if (images.length === 1) {
-
-    positions = [
-      [0, 0, 800, 600]
-    ];
-
-  } else if (images.length === 2) {
-
-    positions = [
-      [0, 0, 400, 600],
-      [400, 0, 400, 600]
-    ];
-
-  } else {
-
-    positions = [
-      [0, 0, 400, 300],
-      [400, 0, 400, 300],
-      [0, 300, 400, 300],
-      [400, 300, 400, 300]
-    ];
-
-  }
-
-  images.forEach(
-    function (image, index) {
-
-      const position =
-        positions[index];
-
-      drawImageCover(
-        ctx,
-        image,
-        position[0],
-        position[1],
-        position[2],
-        position[3]
-        );
-
-    }
-  );
-  const collageBase64 =
-  canvas.toDataURL(
-    'image/jpeg',
-    0.8
-  );
-
-    return collageBase64;
-}
+let isSubmittingReport = false;
+let imageProcessingFailed = false;
 document.addEventListener('DOMContentLoaded', function () {
   initializeLiff();
 const shiftSelect =
@@ -335,6 +173,9 @@ const modelOptions = {
 
   K27: [
     'A5LMB0040'
+  ],
+  S27: [
+    'S8A PA 0030 Diorite'
   ]
 
 };
@@ -344,6 +185,17 @@ function updateModelOptions() {
 
   const selectedLine =
     lineSelect.value;
+
+  const isS27 = selectedLine === 'S27';
+  document.getElementById('robot1Heading').hidden = !isS27;
+  const robot2Fields = document.getElementById('robot2Fields');
+  robot2Fields.hidden = !isS27;
+  robot2Fields.disabled = !isS27;
+  if (!isS27) {
+    ['robot2Pass', 'robot2Fail', 'robot2PowerOn'].forEach(id => {
+      document.getElementById(id).value = '';
+    });
+  }
 
   modelSelect.innerHTML =
     '<option value="">-- Select Model --</option>';
@@ -423,6 +275,11 @@ machineSelect.addEventListener(
     async function (event) {
 
       event.preventDefault();
+      if (isSubmittingReport) return;
+      if (imageProcessingFailed) {
+        alert('กรุณาเลือกภาพใหม่หรือกดล้างรูปก่อนส่งรายงาน');
+        return;
+      }
       if (isProcessingImages) {
 
         alert(
@@ -431,6 +288,12 @@ machineSelect.addEventListener(
 
         return;
         }
+        const robots = lineSelect.value === 'S27' ? [
+          {robot: 1, pass: document.getElementById('pass').value,
+            fail: document.getElementById('fail').value, powerOn: document.getElementById('powerOn').value},
+          {robot: 2, pass: document.getElementById('robot2Pass').value,
+            fail: document.getElementById('robot2Fail').value, powerOn: document.getElementById('robot2PowerOn').value}
+        ] : null;
         const confirmMessage =
         'ยืนยันส่งรายงาน?\n\n' +
         'Date: ' +
@@ -445,12 +308,18 @@ machineSelect.addEventListener(
         'Model: ' +
         document.getElementById('model').value +
         '\n' +
+        (robots ? 'Robot 1\n' : '') +
         'Pass: ' +
         document.getElementById('pass').value +
         '\n' +
         'Fail: ' +
         document.getElementById('fail').value +
         '\n' +
+        'Power On: ' +
+        (document.getElementById('powerOn').value === '' ? 'ไม่ระบุ' : document.getElementById('powerOn').value) +
+        '\n' +
+        (robots ? 'Robot 2\nPass: ' + robots[1].pass + '\nFail: ' + robots[1].fail +
+          '\nPower On: ' + (robots[1].powerOn === '' ? 'ไม่ระบุ' : robots[1].powerOn) + '\n' : '') +
         'WIP: ' +
         document.getElementById('wip').value;
 
@@ -467,6 +336,9 @@ machineSelect.addEventListener(
       document.getElementById('formStatus');
 
       submitButton.disabled = true;
+      isSubmittingReport = true;
+      imageInput.disabled = true;
+      clearImagesButton.disabled = true;
       submitButton.setAttribute('aria-busy', 'true');
       submitButton.textContent = 'กำลังส่งรายงาน...';
       formStatus.textContent = 'กำลังส่งรายงาน กรุณารอสักครู่';
@@ -484,6 +356,7 @@ machineSelect.addEventListener(
         machine: document.getElementById('machine').value,
         pass: document.getElementById('pass').value,
         fail: document.getElementById('fail').value,
+        powerOn: document.getElementById('powerOn').value,
         wip: document.getElementById('wip').value,
         issue: document.getElementById('issue').value,
         solution: document.getElementById('solution').value,
@@ -499,14 +372,22 @@ machineSelect.addEventListener(
       
         imageBase64: currentCollageBase64
       };
+    if (robots) {
+      report.robots = robots;
+      delete report.pass;
+      delete report.fail;
+      delete report.powerOn;
+    }
     try {
 
+  const body = JSON.stringify(report);
+  BftImages.assertPayload(body);
   const result = await fetchJsonWithTimeout(GAS_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8'
     },
-    body: JSON.stringify(report)
+    body: body
   });
 
 
@@ -529,6 +410,10 @@ machineSelect.addEventListener(
   // ล้างเฉพาะข้อมูลของ Report
   document.getElementById('pass').value = '';
   document.getElementById('fail').value = '';
+  document.getElementById('powerOn').value = '';
+  document.getElementById('robot2Pass').value = '';
+  document.getElementById('robot2Fail').value = '';
+  document.getElementById('robot2PowerOn').value = '';
   document.getElementById('wip').value = '';
   document.getElementById('issue').value = '';
   document.getElementById('solution').value = '';
@@ -538,6 +423,8 @@ machineSelect.addEventListener(
   // ล้างรูป
   imageInput.value = '';
   currentCollageBase64 = '';
+  imageProcessingFailed = false;
+  document.getElementById('imageStatus').textContent = 'ยังไม่ได้เลือกรูป';
 
   clearImagesButton.style.display = 'none';
 
@@ -570,6 +457,10 @@ machineSelect.addEventListener(
 
   submitButton.textContent =
     'เกิดข้อผิดพลาด - ลองส่งอีกครั้ง';
+} finally {
+  isSubmittingReport = false;
+  imageInput.disabled = false;
+  clearImagesButton.disabled = false;
 }
 
     }
@@ -579,175 +470,68 @@ machineSelect.addEventListener(
 const clearImagesButton =
   document.getElementById('clearImagesButton');
 
-clearImagesButton.addEventListener(
-  'click',
-  function () {
+const imageStatus = document.getElementById('imageStatus');
+const canvas = document.getElementById('collageCanvas');
 
-    imageInput.value = '';
-    currentCollageBase64 = '';
-    imageProcessingGeneration++;
-    isProcessingImages = false;
-    clearImagesButton.style.display = 'none';
-    const canvas =
-      document.getElementById('collageCanvas');
-
-    const ctx =
-      canvas.getContext('2d');
-
-    ctx.clearRect(
-      0,
-      0,
-      canvas.width,
-      canvas.height
-    );
-
-  }
-);  
-imageInput.addEventListener(
-  'change',
-  async function () {
-
-    const selectedImages =
-      Array.from(imageInput.files);
-
-    const processingGeneration =
-      ++imageProcessingGeneration;
-
-    isProcessingImages = true;
-    if (selectedImages.length === 0) {
-
+function resetImagePreview() {
   currentCollageBase64 = '';
-  isProcessingImages = false;
-  clearImagesButton.style.display = 'none';
-  const canvas =
-    document.getElementById('collageCanvas');
-
-  const ctx =
-    canvas.getContext('2d');
-
-  ctx.clearRect(
-    0,
-    0,
-    canvas.width,
-    canvas.height
-  );
-
-  return;
+  canvas.width = 1;
+  canvas.height = 1;
 }
-    if (selectedImages.length > MAX_IMAGE_COUNT) {
 
-      alert(`เลือกได้สูงสุด ${MAX_IMAGE_COUNT} รูป`);
+function clearSelectedImages() {
+  imageProcessingGeneration++;
+  isProcessingImages = false;
+  imageProcessingFailed = false;
+  imageInput.value = '';
+  resetImagePreview();
+  clearImagesButton.style.display = 'none';
+  imageStatus.textContent = 'ยังไม่ได้เลือกรูป';
+}
 
-      imageInput.value = '';
-      currentCollageBase64 = '';
-      isProcessingImages = false;
+clearImagesButton.addEventListener('click', clearSelectedImages);
 
-      return;
-    }
-
-    const allowedTypes = [
-      'image/jpeg',
-      'image/png'
-    ];
-
-    const invalidImage =
-      selectedImages.find(
-        function (file) {
-          return !allowedTypes.includes(file.type);
-        }
-      );
-
-    if (invalidImage) {
-
-      alert(
-        'รองรับเฉพาะไฟล์ JPG และ PNG'
-      );
-
-      imageInput.value = '';
-      currentCollageBase64 = '';
-      isProcessingImages = false;
-
-      return;
-    }
-
-    const oversizedImage =
-      selectedImages.find(
-        function (file) {
-          return file.size > MAX_IMAGE_FILE_SIZE_BYTES;
-        }
-      );
-
-    if (oversizedImage) {
-      alert('รูปแต่ละไฟล์ต้องมีขนาดไม่เกิน 5 MB');
-      imageInput.value = '';
-      currentCollageBase64 = '';
-      isProcessingImages = false;
-      return;
-    }
-
-    const totalImageSize =
-      selectedImages.reduce(
-        function (total, file) {
-          return total + file.size;
-        },
-        0
-      );
-
-    if (totalImageSize > MAX_TOTAL_IMAGE_SIZE_BYTES) {
-      alert('ขนาดรูปรวมต้องไม่เกิน 12 MB');
-      imageInput.value = '';
-      currentCollageBase64 = '';
-      isProcessingImages = false;
-      return;
-    }
-
-    try {
-
-      const collageBase64 =
-        await createCollage(selectedImages);
-
-      if (
-        processingGeneration !==
-        imageProcessingGeneration
-      ) {
-        return;
-      }
-
-      currentCollageBase64 = collageBase64;
-      clearImagesButton.style.display = 'inline-block';
-
-    } catch (error) {
-
-      if (
-        processingGeneration !==
-        imageProcessingGeneration
-      ) {
-        return;
-      }
-
-      console.error(
-        'IMAGE PROCESS ERROR:',
-        error
-      );
-
-      alert(
-        'ไม่สามารถประมวลผลรูปได้'
-      );
-
-      imageInput.value = '';
-      currentCollageBase64 = '';
-
-    } finally {
-
-      if (
-        processingGeneration ===
-        imageProcessingGeneration
-      ) {
-        isProcessingImages = false;
-      }
-
-    }
-
+imageInput.addEventListener('change', async function () {
+  const selectedImages = Array.from(imageInput.files);
+  const generation = ++imageProcessingGeneration;
+  resetImagePreview();
+  imageProcessingFailed = false;
+  isProcessingImages = selectedImages.length > 0;
+  clearImagesButton.style.display = selectedImages.length ? 'inline-block' : 'none';
+  if (!selectedImages.length) {
+    imageStatus.textContent = 'ยังไม่ได้เลือกรูป';
+    return;
   }
-);
+
+  const isCurrent = () => generation === imageProcessingGeneration;
+  try {
+    const result = await BftImages.createCollage(selectedImages, {
+      isCurrent,
+      progress: (current, total) => {
+        if (isCurrent()) imageStatus.textContent = `กำลังประมวลผลรูป ${current}/${total}`;
+      }
+    });
+    if (!isCurrent()) return;
+    const previewImage = new Image();
+    await new Promise((resolve, reject) => {
+      previewImage.onload = resolve;
+      previewImage.onerror = reject;
+      previewImage.src = result.dataUrl;
+    });
+    if (!isCurrent()) return;
+    canvas.width = result.width;
+    canvas.height = result.height;
+    canvas.getContext('2d').drawImage(previewImage, 0, 0);
+    currentCollageBase64 = result.dataUrl;
+    imageStatus.textContent = `พร้อมส่ง ${selectedImages.length} รูป • ${result.width} × ${result.height} • ${Math.round(result.blob.size / 1024)} KB`;
+  } catch (error) {
+    if (!isCurrent()) return;
+    resetImagePreview();
+    imageProcessingFailed = true;
+    imageStatus.textContent = error.message + ' — เลือกรูปใหม่หรือกดล้างรูป';
+    imageInput.value = '';
+  } finally {
+    if (isCurrent()) isProcessingImages = false;
+  }
+});
 });

@@ -16,6 +16,7 @@
     href="index3.css?v=20261018-1"
   >
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="image-pipeline.js?v=phase5"></script>
 </head>
 
 <body>
@@ -70,6 +71,7 @@
         <option value="K27">
           K27
         </option>
+        <option value="S27">S27</option>
 
       </select>
     </p>
@@ -116,6 +118,28 @@
   'DOMContentLoaded',
   async function () {
 
+    const dateInput =
+      document.getElementById(
+        'supervisorDate'
+      );
+
+    const today = new Date();
+
+    const year =
+      today.getFullYear();
+
+    const month =
+      String(today.getMonth() + 1)
+        .padStart(2, '0');
+
+    const day =
+      String(today.getDate())
+        .padStart(2, '0');
+
+    dateInput.value =
+      `${year}-${month}-${day}`;
+
+
     try {
 
       await liff.init({
@@ -138,26 +162,6 @@
 
     }
 
-    const dateInput =
-      document.getElementById(
-        'supervisorDate'
-      );
-
-    const today = new Date();
-
-    const year =
-      today.getFullYear();
-
-    const month =
-      String(today.getMonth() + 1)
-        .padStart(2, '0');
-
-    const day =
-      String(today.getDate())
-        .padStart(2, '0');
-
-    dateInput.value =
-      `${year}-${month}-${day}`;
 
   }
 );
@@ -169,9 +173,25 @@
     'https://script.google.com/macros/s/AKfycbz14A1FjQRCWOT427jwoLhEG-UTRgPTFS8gguUWTppOJ4Jnjacd-QxQ4R4yD18Cx6i0/exec';
 
   const REQUEST_TIMEOUT_MS = 30000;
-  const MAX_SUPERVISOR_IMAGE_COUNT = 4;
-  const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024;
-  const MAX_TOTAL_IMAGE_SIZE_BYTES = 12 * 1024 * 1024;
+  const searchFilters = ['supervisorDate', 'supervisorShift', 'supervisorLine']
+    .map(id => document.getElementById(id));
+  const reportRegion = document.getElementById('supervisorPreview');
+  const reportContent = document.getElementById('supervisorReportText');
+  let searchGeneration = 0;
+
+  function clearReport() {
+    searchGeneration++;
+    reportRegion.style.display = 'none';
+    reportContent.replaceChildren();
+  }
+
+  searchFilters.forEach(input => input.addEventListener('change', clearReport));
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[character]);
+  }
 
   async function fetchJsonWithTimeout(url, options) {
     const controller = new AbortController();
@@ -227,6 +247,8 @@
     .addEventListener('click', async function () {
 
       const button = this;
+      clearReport();
+      const generation = searchGeneration;
 
       try {
 
@@ -276,6 +298,8 @@
           }
         );
 
+        if (generation !== searchGeneration) return;
+
 
         if (!data.success) {
           throw new Error(
@@ -285,7 +309,7 @@
         }
 
 
-        if (!data.result.found) {
+        if (!data.result || !data.result.found) {
 
           alert(
             'ไม่พบรายงาน\n\n' +
@@ -300,6 +324,13 @@
 
       
 const report = data.result;
+if (report.date !== reportDate || report.line !== line || report.shift !== shift) {
+  throw new Error('ข้อมูลรายงานไม่ตรงกับวันที่ กะ หรือ Line ที่เลือก');
+}
+if (report.line === 'S27' && (!Array.isArray(report.robots) ||
+    report.robots.length !== 2 || report.robots.some((robot, index) => !robot || Number(robot.robot) !== index + 1))) {
+  throw new Error('ข้อมูล Robot 1 และ Robot 2 ของ S27 ไม่ครบ');
+}
 
 const preview =
   document.getElementById('supervisorPreview');
@@ -312,7 +343,7 @@ const reportText =
 const fixtureTotal =
   report.line === 'J17'
     ? 33
-    : 36;
+    : report.line === 'K27' ? 36 : null;
 
 
 // เวลารายงานตาม Shift
@@ -321,16 +352,24 @@ const reportTime =
     ? '08.00'
     : '20.00';
 
+const powerOnText = Number.isSafeInteger(report.powerOn) && report.powerOn >= 0
+  ? String(report.powerOn)
+  : 'ไม่ระบุ';
+const countText = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : 'ไม่ระบุ';
+const robotText = report.line === 'S27' && Array.isArray(report.robots)
+  ? report.robots.map(robot => `Robot ${Number(robot.robot)}: Pass ${countText(robot.pass)}, Fail ${countText(robot.fail)}, Power On ${countText(robot.powerOn)}`).join('\n')
+  : '';
+
 reportText.innerHTML = `
   <p><strong>BFT TEAM</strong></p>
 
-  <p>Date: ${report.date}</p>
+  <p>Date: ${escapeHtml(report.date)}</p>
 
   <p>
-    F7 ${report.shift}-SHIFT ${report.line}
+    F7 ${escapeHtml(report.shift)}-SHIFT ${escapeHtml(report.line)}
   </p>
 
-  <p>MODEL: ${report.model}</p>
+  <p>MODEL: ${escapeHtml(report.model)}</p>
 
   <p>STATION: FT</p>
 
@@ -343,14 +382,15 @@ reportText.innerHTML = `
       type="number"
       id="usableFixtures"
       min="0"
-      max="${fixtureTotal}"
+      ${fixtureTotal !== null ? `max="${fixtureTotal}"` : ''}
       placeholder="จำนวนที่ใช้ได้"
     >
 
     <strong>
-      / ${fixtureTotal}
+      ${fixtureTotal !== null ? `/ ${fixtureTotal}` : ''}
     </strong>
   </div>
+  ${fixtureTotal === null ? '<p><label for="s27FixtureTotal">Total fixtures (S27)</label><br><input type="number" id="s27FixtureTotal" min="0" step="1" placeholder="ระบุจำนวน Fixtures ทั้งหมด"></p>' : ''}
 
   <p>
     <label for="overallSituation">
@@ -370,8 +410,9 @@ reportText.innerHTML = `
   </p>
 
   <p>
-    Number of WIP (${reportTime}): ${report.wip}
+    Number of WIP (${reportTime}): ${countText(report.wip)}
   </p>
+  ${robotText ? `<p>${robotText.replace(/\n/g, '<br>')}</p>` : `<p>Power On: ${powerOnText}</p>`}
 
   <label for="supervisorIssue">
     รายละเอียด / Issue
@@ -391,14 +432,15 @@ reportText.innerHTML = `
   <input
     type="file"
     id="supervisorImages"
-    accept="image/jpeg,image/png"
+    accept="image/jpeg,image/png,image/heic,image/heif,.jpg,.jpeg,.png,.heic,.heif"
     multiple
   >
 </p>
 
 <p id="supervisorImageStatus" role="status" aria-live="polite">
-  ยังไม่ได้เลือกรูป
+  เลือกได้ 1–4 รูป (20 MB/รูป, รวม 60 MB)
 </p>
+<button type="button" id="clearSupervisorImages">ล้างรูป</button>
 
 <div
   id="supervisorImagePreview"
@@ -442,18 +484,7 @@ reportText.innerHTML = `
         📣 ส่งรายงานต่อหัวหน้า
       </button>
     </p>
-    <button
-  type="button"
-  id="testShareButton"
->
-  🧪 ทดสอบ LINE Share
-</button>
-<button
-  type="button"
-  id="testSupervisorImageButton"
->
-  🧪 ทดสอบส่งรูปไป GAS
-</button>
+    <p id="supervisorSendStatus" role="status" aria-live="polite"></p>
   </div>
 `;
 
@@ -469,112 +500,90 @@ const supervisorImageStatus =
 const supervisorImagePreview =
   document.getElementById('supervisorImagePreview');
 
-supervisorImages
-  .addEventListener('change', function () {
+let processedSupervisorImages = [];
+let uploadedSupervisorImages = [];
+let supervisorImageGeneration = 0;
+let supervisorImageBusy = false;
+let supervisorImageFailed = false;
+let sendingSupervisor = false;
+const finalPreview = document.getElementById('finalSupervisorPreview');
+const previewButton = document.getElementById('previewSupervisorButton');
+const sendStatus = document.getElementById('supervisorSendStatus');
 
-    const files =
-      Array.from(this.files);
-    supervisorImagePreview.innerHTML = '';
+function invalidatePreview() {
+  finalPreview.style.display = 'none';
+  previewButton.textContent = '👁️ ดูข้อความก่อนส่ง';
+  document.getElementById('finalSupervisorText').textContent = '';
+  sendStatus.textContent = '';
+}
 
-    if (files.length === 0) {
+for (const id of ['usableFixtures', 's27FixtureTotal', 'overallSituation', 'supervisorIssue']) {
+  document.getElementById(id)?.addEventListener('input', invalidatePreview);
+}
 
-      supervisorImageStatus.textContent =
-        'ยังไม่ได้เลือกรูป';
-
-      return;
+supervisorImages.addEventListener('change', async function () {
+  invalidatePreview();
+  const files = Array.from(this.files);
+  const generation = ++supervisorImageGeneration;
+  const isCurrent = () => generation === supervisorImageGeneration && supervisorImages.isConnected;
+  processedSupervisorImages = [];
+  uploadedSupervisorImages = [];
+  supervisorImagePreview.innerHTML = '';
+  supervisorImageFailed = false;
+  supervisorImageBusy = files.length > 0;
+  if (!files.length) {
+    supervisorImageStatus.textContent = 'ยังไม่ได้เลือกรูป';
+    return;
+  }
+  try {
+    BftImages.validateSelection(files);
+    const results = [];
+    for (let index = 0; index < files.length; index++) {
+      if (!isCurrent()) return;
+      supervisorImageStatus.textContent = `กำลังประมวลผลรูป ${index + 1}/${files.length}`;
+      const result = await BftImages.createCollage([files[index]], {isCurrent, preserveAspect: true});
+      if (!isCurrent()) return;
+      const previewDataUrl = await BftImages.createSharePreview(result.blob);
+      if (!isCurrent()) return;
+      results.push({...result, previewDataUrl});
+      const img = document.createElement('img');
+      img.src = result.dataUrl;
+      img.alt = `รูป ${index + 1} (${result.width} × ${result.height})`;
+      img.style.maxWidth = '100%';
+      img.style.height = 'auto';
+      supervisorImagePreview.appendChild(img);
     }
-
-    if (files.length > MAX_SUPERVISOR_IMAGE_COUNT) {
-      alert(
-        `เลือกได้สูงสุด ${MAX_SUPERVISOR_IMAGE_COUNT} รูป`
-      );
-      this.value = '';
-      supervisorImagePreview.innerHTML = '';
-      supervisorImageStatus.textContent =
-        'ยังไม่ได้เลือกรูป';
-      return;
-    }
-
-
-    const invalidFile =
-      files.find(file =>
-        file.type !== 'image/jpeg' &&
-        file.type !== 'image/png'
-      );
-
-
-    if (invalidFile) {
-
-      alert('รองรับเฉพาะรูป JPEG / PNG');
-
-      this.value = '';
-
-      supervisorImageStatus.textContent =
-        'ยังไม่ได้เลือกรูป';
-
-      return;
-    }
-
-    const oversizedFile =
-      files.find(file =>
-        file.size > MAX_IMAGE_FILE_SIZE_BYTES
-      );
-
-    if (oversizedFile) {
-      alert('รูปแต่ละไฟล์ต้องมีขนาดไม่เกิน 5 MB');
-      this.value = '';
-      supervisorImagePreview.innerHTML = '';
-      supervisorImageStatus.textContent =
-        'ยังไม่ได้เลือกรูป';
-      return;
-    }
-
-    const totalImageSize =
-      files.reduce(
-        (total, file) => total + file.size,
-        0
-      );
-
-    if (totalImageSize > MAX_TOTAL_IMAGE_SIZE_BYTES) {
-      alert('ขนาดรูปรวมต้องไม่เกิน 12 MB');
-      this.value = '';
-      supervisorImagePreview.innerHTML = '';
-      supervisorImageStatus.textContent =
-        'ยังไม่ได้เลือกรูป';
-      return;
-    }
-
-
-    supervisorImageStatus.textContent =
-      `เลือกรูปแล้ว ${files.length} รูป`;
-    files.forEach(function (file) {
-
-  const imageUrl =
-    URL.createObjectURL(file);
-
-  const img =
-    document.createElement('img');
-
-  img.src = imageUrl;
-
-  img.style.width = '100px';
-  img.style.height = '100px';
-  img.style.objectFit = 'cover';
-  img.style.borderRadius = '8px';
-
-  img.onload = function () {
-    URL.revokeObjectURL(imageUrl);
-  };
-
-  supervisorImagePreview.appendChild(img);
-
+    processedSupervisorImages = results;
+    supervisorImageStatus.textContent = `พร้อมส่ง ${files.length} รูป • แยกส่งทีละภาพ • ${Math.round(results.reduce((sum, result) => sum + result.blob.size, 0) / 1024)} KB`;
+  } catch (error) {
+    if (!isCurrent()) return;
+    supervisorImageFailed = true;
+    supervisorImagePreview.replaceChildren();
+    supervisorImageStatus.textContent = error.message + ' — เลือกรูปใหม่หรือกดล้างรูป';
+  } finally {
+    if (isCurrent()) supervisorImageBusy = false;
+  }
 });
-  });
+document.getElementById('clearSupervisorImages').addEventListener('click', () => {
+  invalidatePreview();
+  supervisorImageGeneration++;
+  supervisorImages.value = '';
+  processedSupervisorImages = [];
+  uploadedSupervisorImages = [];
+  supervisorImageBusy = false;
+  supervisorImageFailed = false;
+  supervisorImagePreview.innerHTML = '';
+  supervisorImageStatus.textContent = 'ยังไม่ได้เลือกรูป';
+});
         
 document
   .getElementById('previewSupervisorButton')
   .addEventListener('click', function () {
 
+    if (supervisorImageBusy || supervisorImageFailed) {
+      alert('กรุณารอประมวลผลรูปหรือกดล้างรูปก่อน');
+      return;
+    }
     const finalPreview =
       document.getElementById('finalSupervisorPreview');
 
@@ -615,15 +624,21 @@ document
 
     const usableNumber =
       Number(usableFixtures);
+    const totalInput = document.getElementById('s27FixtureTotal');
+    const actualFixtureTotal = totalInput ? Number(totalInput.value) : fixtureTotal;
+    if (totalInput && (totalInput.value === '' || !Number.isSafeInteger(actualFixtureTotal) || actualFixtureTotal < 0)) {
+      alert('กรุณาระบุจำนวน Fixtures ทั้งหมดของ S27');
+      return;
+    }
 
 
     if (
       !Number.isInteger(usableNumber) ||
       usableNumber < 0 ||
-      usableNumber > fixtureTotal
+      usableNumber > actualFixtureTotal
     ) {
       alert(
-        `จำนวน Fixtures ต้องเป็น 0 - ${fixtureTotal}`
+        `จำนวน Fixtures ต้องเป็น 0 - ${actualFixtureTotal}`
       );
       return;
     }
@@ -635,9 +650,10 @@ Date: ${report.date}
 F7 ${report.shift}-SHIFT ${report.line}
 MODEL: ${report.model}
 STATION: FT
-Number of usable fixtures (${reportTime}): ${usableNumber}/${fixtureTotal}
+Number of usable fixtures (${reportTime}): ${usableNumber}/${actualFixtureTotal}
 Overall situation: ${overallSituation}
-Number of WIP (${reportTime}): ${report.wip}
+Number of WIP (${reportTime}): ${countText(report.wip)}
+${robotText || `Power On: ${powerOnText}`}
 ${issue}`;
 
 
@@ -654,245 +670,69 @@ ${issue}`;
 
   });
 
-      document
-  .getElementById('sendSupervisorButton')
-  .addEventListener('click', async function () {
+document.getElementById('sendSupervisorButton').addEventListener('click', async function () {
+  if (sendingSupervisor || supervisorImageBusy || supervisorImageFailed) return;
+  const finalText = document.getElementById('finalSupervisorText').textContent.trim();
+  if (!finalText || finalPreview.style.display !== 'block') {
+    alert('กรุณาดูข้อความก่อนส่ง');
+    return;
+  }
+  if (finalText.length > 5000) {
+    alert('ข้อความรายงานยาวเกิน 5,000 ตัวอักษร กรุณาลดรายละเอียด');
+    return;
+  }
+  if (!confirm('ยืนยันส่งรายงานนี้ต่อหัวหน้า?\n' +
+      (processedSupervisorImages.length ? 'รูปที่เลือกจะถูกอัปโหลดเป็นลิงก์ที่ผู้มีลิงก์เปิดได้ เพื่อส่งผ่าน LINE\n' : '') +
+      '\n' + finalText)) return;
 
-    const finalText =
-      document
-        .getElementById('finalSupervisorText')
-        .textContent
-        .trim();
-
-    if (!finalText) {
-      alert('กรุณาดูข้อความก่อนส่ง');
-      return;
-    }
-
-    const confirmed =
-      confirm(
-        'ยืนยันส่งรายงานนี้ต่อหัวหน้า?\n\n' +
-        finalText
-      );
-
-    if (!confirmed) {
-      return;
-    }
-
-    const sendButton =
-      document.getElementById(
-        'sendSupervisorButton'
-      );
-
-    try {
-
-      sendButton.disabled = true;
-      sendButton.textContent =
-        'กำลังเปิด LINE...';
-
-      if (!liff.isLoggedIn()) {
-        throw new Error(
-          'กรุณาเปิดหน้านี้ผ่าน LINE'
-        );
-      }
-
-      if (
-        !liff.isApiAvailable(
-          'shareTargetPicker'
-        )
-      ) {
-        throw new Error(
-          'อุปกรณ์นี้ไม่รองรับ LINE Share'
-        );
-      }
-
-      await liff.shareTargetPicker([
-        {
-          type: 'text',
-          text: finalText
-        }
-      ]);
-
-    } catch (error) {
-
-      console.error(
-        'SUPERVISOR SHARE ERROR:',
-        error
-      );
-
-      alert(
-        'เปิด LINE Share ไม่สำเร็จ\n' +
-        error.message
-      );
-
-    } finally {
-
-      sendButton.disabled = false;
-      sendButton.textContent =
-        '📣 ส่งรายงานต่อหัวหน้า';
-
-    }
-
-  });
-        document
-  .getElementById('testShareButton')
-  .addEventListener('click', async function () {
-
-    try {
-
-      if (!liff.isLoggedIn()) {
-        alert('กรุณาเปิดหน้านี้ผ่าน LINE');
-        return;
-      }
-
-      if (!liff.isApiAvailable('shareTargetPicker')) {
-        alert(
-          'อุปกรณ์นี้ไม่รองรับ Share Target Picker'
-        );
-        return;
-      }
-
-      await liff.shareTargetPicker(
-        [
-          {
-            type: 'image',
-
-            originalContentUrl:
-              'https://drive.usercontent.google.com/download?id=11YoDCtduUlKoX7wlPUpn8ulMBJC144fz&export=view',
-
-            previewImageUrl:
-              'https://drive.usercontent.google.com/download?id=11YoDCtduUlKoX7wlPUpn8ulMBJC144fz&export=view'
+  const sendButton = this;
+  const controls = [...searchFilters, document.getElementById('searchSupervisorButton'),
+    ...reportText.querySelectorAll('input, select, textarea, button')];
+  sendingSupervisor = true;
+  controls.forEach(control => control.disabled = true);
+  sendStatus.textContent = '';
+  try {
+    if (!liff.isLoggedIn()) throw new Error('กรุณาเปิดหน้านี้ผ่าน LINE');
+    if (!liff.isApiAvailable('shareTargetPicker')) throw new Error('อุปกรณ์นี้ไม่รองรับ LINE Share');
+    const messages = [{type: 'text', text: finalText}];
+    if (processedSupervisorImages.length) {
+      const idToken = liff.getIDToken();
+      if (!idToken) throw new Error('ไม่สามารถยืนยันตัวตน LINE ได้ กรุณาเปิด LIFF ใหม่');
+      for (let index = 0; index < processedSupervisorImages.length; index++) {
+        // Reuse successful uploads when the picker is cancelled or a later upload fails.
+        if (!uploadedSupervisorImages[index] || Date.now() >= uploadedSupervisorImages[index].expiresAt - 60000) {
+          sendButton.textContent = `กำลังอัปโหลดรูป ${index + 1}/${processedSupervisorImages.length}...`;
+          const image = processedSupervisorImages[index];
+          const body = JSON.stringify({
+            action: 'prepareSupervisorImage', idToken, consent: true,
+            imageBase64: image.dataUrl.split(',')[1], previewBase64: image.previewDataUrl.split(',')[1]
+          });
+          BftImages.assertPayload(body);
+          const data = await fetchJsonWithTimeout('https://script.google.com/macros/s/AKfycbwTO0f4_4Gw7n2DOstvtm3HvuOZNnU1FC9LWR0vN_c2ec7yJSi3d_rw5gE3GrGxsJxP/exec',
+            {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body});
+          const validUrl = value => typeof value === 'string' && value.length <= 2000 && /^https:\/\//.test(value);
+          if (!data.success || !validUrl(data.originalContentUrl) || !validUrl(data.previewImageUrl) ||
+              !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now() + 60000) {
+            throw new Error(data.error || 'ไม่ได้รับลิงก์รูปที่ใช้งานได้');
           }
-        ],
-        {
-          isMultiple: true
+          uploadedSupervisorImages[index] = data;
         }
-      );
-
-    } catch (error) {
-
-      console.error(
-        'SHARE ERROR:',
-        error
-      );
-
-      alert(
-        'เปิด LINE Share ไม่สำเร็จ\n' +
-        error.message
-      );
-
-    }
-
-  });
-        
-document
-  .getElementById('testSupervisorImageButton')
-  .addEventListener('click', function () {
-
-    const imageInput =
-      document.getElementById(
-        'supervisorImages'
-      );
-
-    const file =
-      imageInput.files[0];
-
-    if (!file) {
-      alert('กรุณาเลือกรูปอย่างน้อย 1 รูป');
-      return;
-    }
-
-
-    const reader =
-      new FileReader();
-
-
-    reader.onload = async function () {
-
-      try {
-
-        const dataUrl =
-          String(reader.result);
-
-        const imageBase64 =
-          dataUrl.split(',')[1];
-
-
-        const data =
-          await fetchJsonWithTimeout(
-            'https://script.google.com/macros/s/AKfycbwTO0f4_4Gw7n2DOstvtm3HvuOZNnU1FC9LWR0vN_c2ec7yJSi3d_rw5gE3GrGxsJxP/exec',
-            {
-              method: 'POST',
-
-              headers: {
-                'Content-Type':
-                  'text/plain;charset=utf-8'
-              },
-
-              body:
-                JSON.stringify({
-                  action:
-                    'testSupervisorImage',
-
-                  fileName:
-                    file.name,
-
-                  mimeType:
-                    file.type,
-
-                  imageBase64:
-                    imageBase64
-                })
-            }
-          );
-
-
-        if (!data.success) {
-          throw new Error(
-            data.error ||
-            'GAS รับรูปไม่สำเร็จ'
-          );
-        }
-
-
-        alert(
-          'GAS รับรูปสำเร็จ\n\n' +
-          'File: ' +
-          data.fileName +
-          '\n' +
-          'Type: ' +
-          data.mimeType +
-          '\n' +
-          'Base64: ' +
-          data.base64Length
-        );
-
-
-      } catch (error) {
-
-        console.error(
-          'SUPERVISOR IMAGE TEST ERROR:',
-          error
-        );
-
-        alert(
-          'ทดสอบส่งรูปไม่สำเร็จ\n' +
-          error.message
-        );
-
+        const {originalContentUrl, previewImageUrl} = uploadedSupervisorImages[index];
+        messages.push({type: 'image', originalContentUrl, previewImageUrl});
       }
-
-    };
-
-
-    reader.onerror = function () {
-      alert('อ่านไฟล์รูปไม่สำเร็จ');
-    };
-
-
-    reader.readAsDataURL(file);
-
-  });
+    }
+    sendButton.textContent = 'กำลังเปิด LINE...';
+    const result = await liff.shareTargetPicker(messages, {isMultiple: true});
+    sendStatus.textContent = result?.status === 'success'
+      ? 'ส่งรายงานผ่าน LINE สำเร็จ' : 'ยกเลิกการเลือกผู้รับ สามารถลองส่งอีกครั้งได้';
+  } catch (error) {
+    sendStatus.textContent = 'ส่งรายงานไม่สำเร็จ: ' + error.message;
+  } finally {
+    sendingSupervisor = false;
+    controls.forEach(control => control.disabled = false);
+    sendButton.textContent = '📣 ส่งรายงานต่อหัวหน้า';
+  }
+});
 preview.style.display = 'block';
 
 
@@ -900,6 +740,8 @@ preview.style.display = 'block';
 
       } catch (error) {
 
+        if (generation !== searchGeneration) return;
+        clearReport();
         console.error(error);
 
         alert(

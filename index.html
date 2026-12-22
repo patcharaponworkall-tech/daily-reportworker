@@ -63,6 +63,7 @@
         <option value="">-- Select Line --</option>
         <option value="J17">J17</option>
         <option value="K27">K27</option>
+        <option value="S27">S27</option>
       </select>
     </p>
 
@@ -81,6 +82,7 @@
         </select>
     </p>
 
+    <h3 id="robot1Heading" hidden>Robot 1</h3>
     <p>
       <label for="pass">Pass / OK</label><br>
       <input
@@ -100,6 +102,21 @@
         required
       >
     </p>
+
+    <p>
+      <label for="powerOn">Power On</label><br>
+      <input type="number" id="powerOn" min="0" step="1" placeholder="เว้นว่างได้">
+    </p>
+
+    <fieldset id="robot2Fields" hidden disabled style="border: 0; padding: 0; margin: 0;">
+      <legend>Robot 2</legend>
+      <p><label for="robot2Pass">Pass / OK</label><br>
+        <input type="number" id="robot2Pass" min="0" step="1" required></p>
+      <p><label for="robot2Fail">Fail / NG</label><br>
+        <input type="number" id="robot2Fail" min="0" step="1" required></p>
+      <p><label for="robot2PowerOn">Power On</label><br>
+        <input type="number" id="robot2PowerOn" min="0" step="1" placeholder="เว้นว่างได้"></p>
+    </fieldset>
 
     <p>
       <label for="wip">WIP</label><br>
@@ -156,7 +173,7 @@
   <input
     type="file"
     id="images"
-    accept="image/jpeg,image/png"
+    accept="image/jpeg,image/png,image/heic,image/heif,.jpg,.jpeg,.png,.heic,.heif"
     multiple
   >
     </p>
@@ -167,6 +184,7 @@
 >
   ล้างรูป
 </button>
+<p id="imageStatus" role="status" aria-live="polite">เลือกได้ 1–4 รูป (20 MB/รูป, รวม 60 MB)</p>
     <p>
   <span class="field-label">ตัวอย่างรูป</span><br>
 
@@ -203,7 +221,8 @@
 
   </form>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="app.js?v=20261024-2"></script>
+  <script src="image-pipeline.js?v=phase4"></script>
+  <script src="app.js?v=phase4-images"></script>
   <script>
     const themeToggleBtn = document.getElementById('themeToggleBtn');
     const themeIcon = document.getElementById('themeIcon');
