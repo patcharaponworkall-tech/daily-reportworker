@@ -339,18 +339,19 @@ const reportText =
   document.getElementById('supervisorReportText');
 
 
-// จำนวน Fixture ทั้งหมดของแต่ละ Line
-const fixtureTotal =
-  report.line === 'J17'
-    ? 33
-    : report.line === 'K27' ? 36 : null;
-
-
 // เวลารายงานตาม Shift
 const reportTime =
   report.shift === 'Night'
     ? '08.00'
     : '20.00';
+
+// Number of usable fixtures is entered independently for each S27 Robot.
+const fixtureFields = report.line === 'S27'
+  ? [
+      {id: 'robot1UsableFixtures', label: `Number of usable fixtures (${reportTime}) - Robot 1`, robot: 1, total: 16},
+      {id: 'robot2UsableFixtures', label: `Number of usable fixtures (${reportTime}) - Robot 2`, robot: 2, total: 16}
+    ]
+  : [{id: 'usableFixtures', label: `Number of usable fixtures (${reportTime})`, total: report.line === 'J17' ? 33 : 36}];
 
 const powerOnText = Number.isSafeInteger(report.powerOn) && report.powerOn >= 0
   ? String(report.powerOn)
@@ -373,24 +374,26 @@ reportText.innerHTML = `
 
   <p>STATION: FT</p>
 
-  <label for="usableFixtures">
-    Number of usable fixtures (${reportTime})
+  ${fixtureFields.map(field => `
+  <label for="${field.id}">
+    ${field.label}
   </label>
 
   <div>
     <input
       type="number"
-      id="usableFixtures"
+      id="${field.id}"
       min="0"
-      ${fixtureTotal !== null ? `max="${fixtureTotal}"` : ''}
+      max="${field.total}"
+      step="1"
       placeholder="จำนวนที่ใช้ได้"
     >
 
     <strong>
-      ${fixtureTotal !== null ? `/ ${fixtureTotal}` : ''}
+      / ${field.total}
     </strong>
   </div>
-  ${fixtureTotal === null ? '<p><label for="s27FixtureTotal">Total fixtures (S27)</label><br><input type="number" id="s27FixtureTotal" min="0" step="1" placeholder="ระบุจำนวน Fixtures ทั้งหมด"></p>' : ''}
+  `).join('')}
 
   <p>
     <label for="overallSituation">
@@ -517,7 +520,7 @@ function invalidatePreview() {
   sendStatus.textContent = '';
 }
 
-for (const id of ['usableFixtures', 's27FixtureTotal', 'overallSituation', 'supervisorIssue']) {
+for (const id of [...fixtureFields.map(field => field.id), 'overallSituation', 'supervisorIssue']) {
   document.getElementById(id)?.addEventListener('input', invalidatePreview);
 }
 
@@ -604,9 +607,6 @@ document
 
 
     // ถ้าปิดอยู่ → อ่านค่าปัจจุบัน
-    const usableFixtures =
-      document.getElementById('usableFixtures').value;
-
     const overallSituation =
       document.getElementById('overallSituation').value;
 
@@ -616,31 +616,20 @@ document
         .trim();
 
 
-    if (usableFixtures === '') {
-      alert('กรุณากรอกจำนวน Fixtures ที่ใช้ได้');
-      return;
-    }
-
-
-    const usableNumber =
-      Number(usableFixtures);
-    const totalInput = document.getElementById('s27FixtureTotal');
-    const actualFixtureTotal = totalInput ? Number(totalInput.value) : fixtureTotal;
-    if (totalInput && (totalInput.value === '' || !Number.isSafeInteger(actualFixtureTotal) || actualFixtureTotal < 0)) {
-      alert('กรุณาระบุจำนวน Fixtures ทั้งหมดของ S27');
-      return;
-    }
-
-
-    if (
-      !Number.isInteger(usableNumber) ||
-      usableNumber < 0 ||
-      usableNumber > actualFixtureTotal
-    ) {
-      alert(
-        `จำนวน Fixtures ต้องเป็น 0 - ${actualFixtureTotal}`
-      );
-      return;
+    const fixtureLines = [];
+    for (const field of fixtureFields) {
+      const rawValue = document.getElementById(field.id).value;
+      const usableNumber = Number(rawValue);
+      const robotLabel = field.robot ? ` (Robot ${field.robot})` : '';
+      if (rawValue === '') {
+        alert(`กรุณากรอกจำนวน Fixtures ที่ใช้ได้${robotLabel}`);
+        return;
+      }
+      if (!Number.isInteger(usableNumber) || usableNumber < 0 || usableNumber > field.total) {
+        alert(`จำนวน Fixtures${robotLabel} ต้องเป็น 0 - ${field.total}`);
+        return;
+      }
+      fixtureLines.push(`${field.label}: ${usableNumber}/${field.total}`);
     }
 
 
@@ -650,7 +639,7 @@ Date: ${report.date}
 F7 ${report.shift}-SHIFT ${report.line}
 MODEL: ${report.model}
 STATION: FT
-Number of usable fixtures (${reportTime}): ${usableNumber}/${actualFixtureTotal}
+${fixtureLines.join('\n')}
 Overall situation: ${overallSituation}
 Number of WIP (${reportTime}): ${countText(report.wip)}
 ${robotText || `Power On: ${powerOnText}`}
