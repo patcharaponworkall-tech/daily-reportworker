@@ -84,6 +84,8 @@
         🔎 ค้นหารายงาน
       </button>
     </p>
+    <p id="supervisorSearchStatus" role="status" aria-live="polite" style="white-space: pre-line"></p>
+    <button type="button" id="cancelSupervisorSearch" hidden>ยกเลิกการค้นหา</button>
     
     <div
       id="supervisorPreview"
@@ -173,19 +175,48 @@
     'https://script.google.com/macros/s/AKfycbz14A1FjQRCWOT427jwoLhEG-UTRgPTFS8gguUWTppOJ4Jnjacd-QxQ4R4yD18Cx6i0/exec';
 
   const REQUEST_TIMEOUT_MS = 30000;
+  const SEARCH_TIMEOUT_MS = 90000;
   const searchFilters = ['supervisorDate', 'supervisorShift', 'supervisorLine']
     .map(id => document.getElementById(id));
   const reportRegion = document.getElementById('supervisorPreview');
   const reportContent = document.getElementById('supervisorReportText');
+  const searchButton = document.getElementById('searchSupervisorButton');
+  const cancelSearchButton = document.getElementById('cancelSupervisorSearch');
+  const searchStatus = document.getElementById('supervisorSearchStatus');
   let searchGeneration = 0;
+  let activeSearch = null;
+
+  function resetSearchControls() {
+    searchButton.disabled = false;
+    searchButton.textContent = '🔎 ค้นหารายงาน';
+    cancelSearchButton.hidden = true;
+  }
+
+  function cancelSearch() {
+    if (!activeSearch) return;
+    searchGeneration++;
+    const search = activeSearch;
+    activeSearch = null;
+    clearInterval(search.progressTimer);
+    search.controller.abort();
+    resetSearchControls();
+  }
 
   function clearReport() {
+    cancelSearch();
     searchGeneration++;
     reportRegion.style.display = 'none';
     reportContent.replaceChildren();
   }
 
-  searchFilters.forEach(input => input.addEventListener('change', clearReport));
+  searchFilters.forEach(input => input.addEventListener('change', () => {
+    clearReport();
+    searchStatus.textContent = '';
+  }));
+  cancelSearchButton.addEventListener('click', () => {
+    clearReport();
+    searchStatus.textContent = 'ยกเลิกการค้นหาแล้ว สามารถค้นหาใหม่ได้';
+  });
 
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -193,16 +224,10 @@
     })[character]);
   }
 
-  async function fetchJsonWithTimeout(url, options) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(
-      function () {
-        controller.abort();
-      },
-      REQUEST_TIMEOUT_MS
-    );
-
-    try {
+  async function fetchJsonWithTimeout(url, options, timeoutMs = REQUEST_TIMEOUT_MS, controller = new AbortController()) {
+    let timeoutId;
+    let abortHandler;
+    const request = async () => {
       const response = await fetch(
         url,
         Object.assign({}, options, {
@@ -226,7 +251,14 @@
       }
 
       return await response.json();
-
+    };
+    try {
+      const deadline = new Promise((resolve, reject) => {
+        abortHandler = () => reject(new Error('การเชื่อมต่อหมดเวลา กรุณาลองใหม่อีกครั้ง'));
+        controller.signal.addEventListener('abort', abortHandler, {once:true});
+        timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      });
+      return await Promise.race([request(), deadline]);
     } catch (error) {
       if (error && error.name === 'AbortError') {
         throw new Error(
@@ -238,6 +270,7 @@
 
     } finally {
       clearTimeout(timeoutId);
+      controller.signal.removeEventListener('abort', abortHandler);
     }
   }
 
@@ -248,7 +281,9 @@
 
       const button = this;
       clearReport();
+      searchStatus.textContent = '';
       const generation = searchGeneration;
+      let search;
 
       try {
 
@@ -263,7 +298,7 @@
 
 
         if (!dateValue || !shift || !line) {
-          alert('กรุณาเลือก Date / Shift / Line ให้ครบ');
+          searchStatus.textContent = 'กรุณาเลือก Date / Shift / Line ให้ครบ';
           return;
         }
 
@@ -277,6 +312,18 @@
 
         button.disabled = true;
         button.textContent = 'กำลังค้นหา...';
+        cancelSearchButton.hidden = false;
+        const startedAt = Date.now();
+        search = {controller:new AbortController(), progressTimer:null};
+        activeSearch = search;
+        const updateProgress = () => {
+          const seconds = Math.floor((Date.now() - startedAt) / 1000);
+          searchStatus.textContent = seconds < 15
+            ? `กำลังค้นหา ${line} (${seconds} วินาที)`
+            : `เซิร์ฟเวอร์ตอบช้า กำลังค้นหา ${line} (${seconds} วินาที)`;
+        };
+        updateProgress();
+        search.progressTimer = setInterval(updateProgress, 1000);
 
 
         const data = await fetchJsonWithTimeout(
@@ -295,7 +342,7 @@
               shift: shift,
               line: line
             })
-          }
+          }, SEARCH_TIMEOUT_MS, search.controller
         );
 
         if (generation !== searchGeneration) return;
@@ -311,12 +358,11 @@
 
         if (!data.result || !data.result.found) {
 
-          alert(
-            'ไม่พบรายงาน\n\n' +
+          searchStatus.textContent =
+            'ไม่พบรายงานสำหรับเงื่อนไขที่เลือก\n' +
             'Date: ' + reportDate + '\n' +
             'Shift: ' + shift + '\n' +
-            'Line: ' + line
-          );
+            'Line: ' + line + '\nตรวจสอบวันที่และกะ หรือบันทึก Daily Report ก่อน';
 
           return;
         }
@@ -723,6 +769,7 @@ document.getElementById('sendSupervisorButton').addEventListener('click', async 
   }
 });
 preview.style.display = 'block';
+searchStatus.textContent = 'พบรายงานแล้ว';
 
 
         
@@ -730,20 +777,20 @@ preview.style.display = 'block';
       } catch (error) {
 
         if (generation !== searchGeneration) return;
-        clearReport();
+        reportRegion.style.display = 'none';
+        reportContent.replaceChildren();
         console.error(error);
 
-        alert(
-          'ค้นหารายงานไม่สำเร็จ\n' +
-          error.message
-        );
+        searchStatus.textContent = 'ค้นหารายงานไม่สำเร็จ\n' + error.message;
 
 
       } finally {
 
-        button.disabled = false;
-        button.textContent =
-          '🔎 ค้นหารายงาน';
+        if (search) clearInterval(search.progressTimer);
+        if (activeSearch === search || generation === searchGeneration) {
+          activeSearch = null;
+          resetSearchControls();
+        }
 
       }
 
