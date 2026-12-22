@@ -594,7 +594,7 @@ supervisorImages.addEventListener('change', async function () {
       if (!isCurrent()) return;
       const previewDataUrl = await BftImages.createSharePreview(result.blob);
       if (!isCurrent()) return;
-      results.push({...result, previewDataUrl});
+      results.push({...result, previewDataUrl, requestId: crypto.randomUUID()});
       const img = document.createElement('img');
       img.src = result.dataUrl;
       img.alt = `รูป ${index + 1} (${result.width} × ${result.height})`;
@@ -733,27 +733,41 @@ document.getElementById('sendSupervisorButton').addEventListener('click', async 
     if (processedSupervisorImages.length) {
       const idToken = liff.getIDToken();
       if (!idToken) throw new Error('ไม่สามารถยืนยันตัวตน LINE ได้ กรุณาเปิด LIFF ใหม่');
-      for (let index = 0; index < processedSupervisorImages.length; index++) {
-        // Reuse successful uploads when the picker is cancelled or a later upload fails.
-        if (!uploadedSupervisorImages[index] || Date.now() >= uploadedSupervisorImages[index].expiresAt - 60000) {
-          sendButton.textContent = `กำลังอัปโหลดรูป ${index + 1}/${processedSupervisorImages.length}...`;
-          const image = processedSupervisorImages[index];
-          const body = JSON.stringify({
-            action: 'prepareSupervisorImage', idToken, consent: true,
-            imageBase64: image.dataUrl.split(',')[1], previewBase64: image.previewDataUrl.split(',')[1]
-          });
-          BftImages.assertPayload(body);
-          const data = await fetchJsonWithTimeout('https://script.google.com/macros/s/AKfycbwTO0f4_4Gw7n2DOstvtm3HvuOZNnU1FC9LWR0vN_c2ec7yJSi3d_rw5gE3GrGxsJxP/exec',
-            {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body});
-          const validUrl = value => typeof value === 'string' && value.length <= 2000 && /^https:\/\//.test(value);
-          if (!data.success || !validUrl(data.originalContentUrl) || !validUrl(data.previewImageUrl) ||
-              !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now() + 60000) {
-            throw new Error(data.error || 'ไม่ได้รับลิงก์รูปที่ใช้งานได้');
-          }
-          uploadedSupervisorImages[index] = data;
+      const imageEndpoint = 'https://script.google.com/macros/s/AKfycbwTO0f4_4Gw7n2DOstvtm3HvuOZNnU1FC9LWR0vN_c2ec7yJSi3d_rw5gE3GrGxsJxP/exec';
+      const upload = async payload => {
+        const body = JSON.stringify({...payload, idToken, consent: true});
+        BftImages.assertPayload(body);
+        const data = await fetchJsonWithTimeout(imageEndpoint,
+          {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body}, 90000);
+        const validUrl = value => typeof value === 'string' && value.length <= 2000 && /^https:\/\//.test(value);
+        if (!data.success || !validUrl(data.originalContentUrl) || !validUrl(data.previewImageUrl) ||
+            !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now() + 60000) {
+          throw new Error(data.error || 'ไม่ได้รับลิงก์รูปที่ใช้งานได้');
         }
-        const {originalContentUrl, previewImageUrl} = uploadedSupervisorImages[index];
+        return data;
+      };
+      for (let index = 0; index < processedSupervisorImages.length; index++) {
+        const image = processedSupervisorImages[index];
+        const saved = uploadedSupervisorImages[index];
+        if (!saved || (saved.imageId ? saved.storedUntil <= Date.now() : saved.expiresAt <= Date.now() + 60000)) {
+          sendButton.textContent = `กำลังอัปโหลดรูป ${index + 1}/${processedSupervisorImages.length}...`;
+          if (saved?.imageId) image.requestId = crypto.randomUUID();
+          uploadedSupervisorImages[index] = await upload({action: 'prepareSupervisorImage', requestId: image.requestId,
+            imageBase64: image.dataUrl.split(',')[1], previewBase64: image.previewDataUrl.split(',')[1]});
+        }
+      }
+      for (let index = 0; index < uploadedSupervisorImages.length; index++) {
+        let saved = uploadedSupervisorImages[index];
+        if (saved.imageId) {
+          sendButton.textContent = `กำลังตรวจลิงก์รูป ${index + 1}/${uploadedSupervisorImages.length}...`;
+          saved = await upload({action: 'refreshSupervisorImage', imageId: saved.imageId});
+          uploadedSupervisorImages[index] = saved;
+        }
+        const {originalContentUrl, previewImageUrl} = saved;
         messages.push({type: 'image', originalContentUrl, previewImageUrl});
+      }
+      if (uploadedSupervisorImages.some(image => image.expiresAt <= Date.now() + 60000)) {
+        throw new Error('ลิงก์รูปใกล้หมดอายุ กรุณากดส่งอีกครั้ง');
       }
     }
     sendButton.textContent = 'กำลังเปิด LINE...';
